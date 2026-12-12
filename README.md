@@ -29,7 +29,7 @@
 ## 适用场景
 
 * **日常检索（`quick` 模式）**：常规技术概念、背景资料、一般新闻事实，拿不到可靠正文时如实标明 `仅摘要未核实`。
-* **高风险核查（`full` 模式）**：法律/监管条文、医疗/财务数据、核心统计指标、关键技术/安全规范、逐字直接引语，强制抓取目标页面并比对原文片段。
+* **高风险/高要求核查（`full` 模式）**：法律/监管条文、医疗/财务数据、核心统计指标、关键技术/安全规范、逐字直接引语，强制抓取目标页面、比对原文片段，并执行**独立交叉信息检索与二次确认**。
 
 ---
 
@@ -83,7 +83,10 @@ python scripts/fetch_and_extract.py --url "https://example.com/article" --out-te
 # 比对关键原文片段（返回命中级别与上下文窗口）
 python scripts/verify_evidence.py quote --source-file "extracted.txt" --claim "待核验的原文"
 
-# 运行内置回归测试（5 个通用防幻觉用例）
+# 双源交叉比对（验证两份独立正文是否同时支持同一断言）
+python scripts/verify_evidence.py cross-check --source-a "source_a.txt" --source-b "source_b.txt" --claim "待核验的原文"
+
+# 运行内置回归测试（7 个通用防幻觉用例）
 python scripts/verify_evidence.py --run-cases cases/regression_cases.json
 ```
 

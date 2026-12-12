@@ -91,6 +91,36 @@ def verify_quote(
     }
 
 
+def cross_check_sources(
+    source_a_text: str,
+    source_b_text: str,
+    claim: str,
+    title_a: str = "Source A",
+    title_b: str = "Source B",
+    window: int = 3,
+) -> dict[str, Any]:
+    """Verify whether `claim` is corroborated across two independent source texts."""
+    res_a = verify_quote(source_a_text, claim, title=title_a, window=window)
+    res_b = verify_quote(source_b_text, claim, title=title_b, window=window)
+    hit_a = res_a["match_level"] != "none"
+    hit_b = res_b["match_level"] != "none"
+
+    if hit_a and hit_b:
+        cross_status = "both_matched"
+    elif hit_a or hit_b:
+        cross_status = "single_matched"
+    else:
+        cross_status = "none_matched"
+
+    return {
+        "cross_status": cross_status,
+        "claim": claim,
+        "source_a": res_a,
+        "source_b": res_b,
+        "note": "Confirm domain/institutional independence and semantic alignment before finalizing.",
+    }
+
+
 def check_math(spec: dict[str, Any]) -> dict[str, Any]:
     """Run deterministic arithmetic consistency checks on structured JSON inputs."""
     check_type = spec.get("type")
@@ -195,6 +225,21 @@ def run_regression_cases(cases_path: Path) -> tuple[bool, list[dict[str, Any]]]:
                 "expected_failure_point": case.get("expected_failure_point"),
                 "output": res,
             }
+        elif kind == "cross-check":
+            res = cross_check_sources(
+                source_a_text=case["source_a_text"],
+                source_b_text=case["source_b_text"],
+                claim=case["claim"],
+                title_a=case.get("title_a", "Source A"),
+                title_b=case.get("title_b", "Source B"),
+            )
+            passed = res["cross_status"] == case["expected_cross_status"]
+            detail = {
+                "expected_cross_status": case["expected_cross_status"],
+                "actual_cross_status": res["cross_status"],
+                "expected_verdict": case.get("expected_verdict"),
+                "expected_failure_point": case.get("expected_failure_point"),
+            }
         else:
             detail = {"error": f"unknown case kind: {kind}"}
 
@@ -222,6 +267,14 @@ def main() -> int:
     m_parser = subparsers.add_parser("math-check", help="Run structured arithmetic consistency check")
     m_parser.add_argument("--input-json", help="Inline JSON string")
     m_parser.add_argument("--json-file", help="Path to JSON file")
+
+    c_parser = subparsers.add_parser("cross-check", help="Cross-verify a claim across two independent source texts")
+    c_parser.add_argument("--source-a", required=True, help="Path to first extracted plain text file")
+    c_parser.add_argument("--source-b", required=True, help="Path to second independent plain text file")
+    c_parser.add_argument("--claim", required=True, help="Target claim or quote string")
+    c_parser.add_argument("--title-a", default="Source A", help="Optional title for Source A")
+    c_parser.add_argument("--title-b", default="Source B", help="Optional title for Source B")
+    c_parser.add_argument("--window", type=int, default=3, help="Context lines around hit")
 
     parser.add_argument("--run-cases", help="Path to regression_cases.json to run assertable tests")
 
@@ -255,6 +308,13 @@ def main() -> int:
         res = check_math(spec)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("status") != "error" else 2
+
+    if args.command == "cross-check":
+        src_a = Path(args.source_a).read_text(encoding="utf-8")
+        src_b = Path(args.source_b).read_text(encoding="utf-8")
+        res = cross_check_sources(src_a, src_b, args.claim, title_a=args.title_a, title_b=args.title_b, window=args.window)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
 
     parser.print_help()
     return 2

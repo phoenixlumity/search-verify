@@ -79,6 +79,34 @@
       "expected_verdict": "无法核实",
       "expected_failure_point": "脚本不得擅自将 MiB 与 MB 视为字面等价，防止单位进制混淆",
       "rationale": "确保规范化层不会越界做单位或记号等价替换，防止技术规格核验误报。"
+    },
+    {
+      "id": "cross_check_both_independent_matched",
+      "kind": "cross-check",
+      "source_provenance": "RFC 9110 (P1+A1) × MDN Web Docs (P2+A1) 双源交叉确认",
+      "title_a": "RFC 9110: HTTP Semantics",
+      "source_a_text": "The 429 (Too Many Requests) status code indicates the user has sent too many requests in a given amount of time.",
+      "title_b": "429 Too Many Requests - HTTP | MDN",
+      "source_b_text": "The HTTP 429 Too Many Requests client error response status code indicates the user has sent too many requests in a given amount of time (rate limiting).",
+      "claim": "too many requests in a given amount of time",
+      "expected_cross_status": "both_matched",
+      "expected_verdict": "已核实（交叉确认）",
+      "expected_failure_point": "none",
+      "rationale": "验证独立双源交叉比对在双方均命中关键表述时返回 both_matched。"
+    },
+    {
+      "id": "cross_check_single_source_only",
+      "kind": "cross-check",
+      "source_provenance": "单源命中而第二独立源未包含该断言",
+      "title_a": "Vendor Announcement",
+      "source_a_text": "Our platform latency dropped to 12ms in internal benchmarks.",
+      "title_b": "Independent Audit Report",
+      "source_b_text": "Publicly reproducible benchmarks were not provided in the audit.",
+      "claim": "latency dropped to 12ms",
+      "expected_cross_status": "single_matched",
+      "expected_verdict": "已核实（单源）",
+      "expected_failure_point": "第二独立信源未印证该性能声明，不得升级为交叉确认",
+      "rationale": "验证仅单源命中时准确降级为 single_matched，防止误判为交叉确认。"
     }
   ]
 }
