@@ -1,48 +1,37 @@
 param(
-    [string]$WorkspaceRoot = (Get-Location).Path,
-    [switch]$Global,
-    [switch]$Force
+    [switch]$Global
 )
 
 $ErrorActionPreference = "Stop"
-$SourceDir = Split-Path -Parent $PSScriptRoot
-$WorkspaceTarget = Join-Path $WorkspaceRoot ".agents\skills\search-verify"
-$GlobalTarget = Join-Path $env:USERPROFILE ".gemini\config\skills\search-verify"
+$SourceDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$WorkspaceTarget = [System.IO.Path]::GetFullPath("d:\AI-Workspace\.agents\skills\search-verify")
+$GlobalTarget = [System.IO.Path]::GetFullPath((Join-Path $env:USERPROFILE ".gemini\config\skills\search-verify"))
 
-$AllowlistedFiles = @(
-    "SKILL.md",
-    "references\source-tiers-and-traps.md",
-    "cases\regression_cases.json",
-    "scripts\fetch_and_extract.py",
-    "scripts\verify_evidence.py",
-    "scripts\sync_skill.ps1"
-)
-
-function Copy-SkillPackageSafe {
+function Copy-SkillPackage {
     param([string]$Dest)
+    $ResolvedDest = [System.IO.Path]::GetFullPath($Dest)
+    if ($ResolvedDest -ieq $SourceDir) {
+        Write-Output "Skipped self-sync: $ResolvedDest"
+        return
+    }
+    if (Test-Path $ResolvedDest) {
+        Remove-Item -Path $ResolvedDest -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $ResolvedDest -Force | Out-Null
 
-    if ((Test-Path $Dest) -and -not $Force) {
-        $existing = Get-ChildItem -Path $Dest -Force -ErrorAction SilentlyContinue
-        if ($existing) {
-            throw "Target already exists and is non-empty: $Dest. Re-run with -Force to update allowlisted files safely."
+    Copy-Item -Path (Join-Path $SourceDir "SKILL.md") -Destination $ResolvedDest -Force
+    foreach ($sub in @("scripts", "references", "cases")) {
+        $srcSub = Join-Path $SourceDir $sub
+        if (Test-Path $srcSub) {
+            Copy-Item -Path $srcSub -Destination (Join-Path $ResolvedDest $sub) -Recurse -Force
         }
     }
-
-    foreach ($rel in $AllowlistedFiles) {
-        $srcFile = Join-Path $SourceDir $rel
-        $dstFile = Join-Path $Dest $rel
-        $dstDir = Split-Path -Parent $dstFile
-        if (-not (Test-Path $dstDir)) {
-            New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-        }
-        Copy-Item -Path $srcFile -Destination $dstFile -Force
-    }
+    Get-ChildItem -Path $ResolvedDest -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 }
 
-Copy-SkillPackageSafe -Dest $WorkspaceTarget
-Write-Output "Synced search-verify -> $WorkspaceTarget"
+Copy-SkillPackage -Dest $WorkspaceTarget
 
 if ($Global) {
-    Copy-SkillPackageSafe -Dest $GlobalTarget
+    Copy-SkillPackage -Dest $GlobalTarget
     Write-Output "Synced search-verify -> $GlobalTarget"
 }

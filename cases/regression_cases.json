@@ -1,77 +1,84 @@
 {
-  "schema_version": "1.0",
-  "description": "Regression cases for search-verify deterministic checks, anchored to real verification failures.",
+  "schema_version": "2.0",
+  "description": "General-purpose regression cases for search-verify deterministic checks across tech docs, statistics, and quote verification.",
   "cases": [
     {
-      "id": "gaokao_2023_nh1_math_q10_snippet_tamper",
+      "id": "tech_doc_api_param_tamper_intercept",
       "kind": "quote",
-      "source_provenance": "2023年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第10题原卷",
-      "authority_tier": "T1",
-      "title": "2023年新高考全国Ⅰ卷数学第10题原题",
-      "source_text": "10. 已知在距离燃油汽车、混合动力汽车、电动汽车10m处测得实际声压分别为 p1, p2, p3，则（ ）\nA. p1 >= p2\nB. p2 > 10p3\nC. p3 = 100p0\nD. p1 <= 100p2",
-      "claim": "L_{p1} - L_{p2} = 20",
+      "source_provenance": "MDN Web Docs: Fetch API RequestInit specification",
+      "provenance_tier": "P2",
+      "authority_tier": "A1",
+      "title": "Request: Request() constructor - Web APIs | MDN",
+      "source_text": "options (Optional)\nAn object containing any custom settings that you want to apply to the request.\nPossible options are:\nmethod: The request method, e.g., \"GET\", \"POST\".\ncache: The cache mode you want to use for the request: default, no-store, reload, no-cache, force-cache, or only-if-cached.\ntimeout: (Not supported in standard Fetch RequestInit; use AbortSignal.timeout() instead.)",
+      "claim": "cache: \"bypass\"",
       "expected_match": "none",
       "expected_verdict": "有冲突",
-      "expected_failure_point": "聚合检索摘要篡改选项文本，原卷中不存在 L_{p1}-L_{p2}=20",
-      "rationale": "验证精确/规范化引用匹配能拦截被二次摘要改写后的伪造选项。"
+      "expected_failure_point": "聚合摘要伪造了 Fetch API 中不存在的 cache: \"bypass\" 枚举值",
+      "rationale": "验证精确/规范化引用匹配能拦截技术文档摘要中常见的幻觉参数或枚举值篡改。"
     },
     {
-      "id": "gaokao_2023_nh1_math_q10_real_option_normalized",
+      "id": "official_release_note_normalized_quote",
       "kind": "quote",
-      "source_provenance": "2023年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第10题原卷",
-      "authority_tier": "T1",
-      "title": "2023年新高考全国Ⅰ卷数学第10题原题",
-      "source_text": "A. p1 >= p2\nB. p2 > 10p3\nC. p3 = 100p0\nD. p1 <= 100p2",
-      "claim": "Ａ． ｐ１  >=  ｐ２",
+      "source_provenance": "Python 3.13 Release Notes",
+      "provenance_tier": "P1",
+      "authority_tier": "A1",
+      "title": "What's New In Python 3.13",
+      "source_text": "PEP 703: Making the Global Interpreter Lock Optional in CPython (free-threaded mode).\nExperimental support for running with the GIL disabled is available in python3.13t.",
+      "claim": "ＰＥＰ ７０３：  Making the Global Interpreter Lock Optional in CPython",
       "expected_match": "normalized",
       "expected_verdict": "已核实",
       "expected_failure_point": "none",
-      "rationale": "验证全半角与多余空白在 normalized 模式下可正确命中并回显原始文本片段。"
+      "rationale": "验证全半角符号与多余空白在 normalized 模式下可正确命中并回显原始正文窗口。"
     },
     {
-      "id": "gaokao_2022_nh1_math_q5_comb_denom_mismatch",
+      "id": "stat_report_growth_ratio_mismatch",
       "kind": "math-check",
-      "source_provenance": "2022年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第5题",
-      "authority_tier": "T1",
+      "source_provenance": "年度行业统计公报数值一致性核验",
+      "provenance_tier": "P1",
+      "authority_tier": "A1",
       "math_spec": {
-        "type": "combination_denom",
-        "n": 7,
-        "k": 2,
-        "claimed_denom": 15
+        "type": "ratio_check",
+        "mode": "growth",
+        "previous": 120.0,
+        "current": 150.0,
+        "claimed_ratio": 35.0,
+        "is_percent": true
       },
       "expected_consistent": false,
       "expected_verdict": "有冲突",
-      "expected_failure_point": "从2至8共7个整数取2个的样本空间大小为 C(7,2)=21，不能被摘要中的分母 15 整除",
-      "rationale": "验证结构化组合数分母校验能拦截邻题错拼导致的分母矛盾。"
+      "expected_failure_point": "从 120 增至 150 的实际同比增速为 25.0%，与摘要声称的 35.0% 存在数学矛盾",
+      "rationale": "验证通用增长率校验能拦截新闻或财报摘要中常见的百分比计算错误或口径错拼。"
     },
     {
-      "id": "gaokao_2024_nh2_math_q4_freq_sum_check",
+      "id": "budget_allocation_sum_check",
       "kind": "math-check",
-      "source_provenance": "2024年普通高等学校招生全国统一考试（新高考全国Ⅱ卷）数学第4题",
-      "authority_tier": "T1",
+      "source_provenance": "公开财政/财报分项支出加总核验",
+      "provenance_tier": "P1",
+      "authority_tier": "A1",
       "math_spec": {
         "type": "sum_check",
-        "parts": [6, 12, 18, 24, 10],
-        "total": 100,
-        "expected_missing": 30
+        "parts": [18.5, 24.0, 31.5, 16.0],
+        "total": 100.0,
+        "expected_missing": 10.0
       },
       "expected_consistent": true,
       "expected_verdict": "已核实",
       "expected_failure_point": "none",
-      "rationale": "验证频数表已知项求和与缺失组频数推算的确定性一致性。"
+      "rationale": "验证分项金额或百分比加总与剩余项推算的确定性一致性。"
     },
     {
-      "id": "math_notation_no_cross_equivalence",
+      "id": "unit_notation_no_cross_equivalence",
       "kind": "quote",
-      "source_provenance": "内部规范化边界测试",
-      "authority_tier": "T1",
-      "title": "记号边界测试",
-      "source_text": "样本总数为 \\binom{7}{2} = 21",
-      "claim": "C(7,2)",
+      "source_provenance": "存储/传输单位记号边界测试",
+      "provenance_tier": "P1",
+      "authority_tier": "A1",
+      "title": "Storage Limits Specification",
+      "source_text": "Maximum payload size is 100 MiB per request.",
+      "claim": "100 MB",
       "expected_match": "none",
       "expected_verdict": "无法核实",
-      "expected_failure_point": "脚本不得擅自把 C(7,2) 与 \\binom{7}{2} 视为字面等价",
-      "rationale": "确保规范化层不会越界做跨记号等价替换，防止误报逐字引用。"
+      "expected_failure_point": "脚本不得擅自将 MiB 与 MB 视为字面等价，防止单位进制混淆",
+      "rationale": "确保规范化层不会越界做单位或记号等价替换，防止技术规格核验误报。"
     }
   ]
 }

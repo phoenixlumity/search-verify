@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic verification helpers for search-verify:
 1. Tiered quote matching (exact vs NFKC/whitespace-normalized) with context-window budget.
-2. Structured arithmetic consistency checks (sum_check, combination_denom) without dynamic eval.
+2. Structured arithmetic consistency checks (sum_check, ratio_check) without dynamic eval.
 3. Assertable regression test runner (--run-cases).
 """
 
@@ -21,7 +21,7 @@ from typing import Any
 def normalize_text(text: str) -> str:
     """Apply NFKC normalization, HTML entity decoding, and whitespace collapsing.
 
-    Intentionally does NOT rewrite distinct math notations (e.g. C(7,2) vs \\binom{7}{2}).
+    Intentionally does NOT rewrite distinct math or unit notations (e.g. MiB vs MB).
     """
     unescaped = html.unescape(text)
     nfkc = unicodedata.normalize("NFKC", unescaped)
@@ -47,7 +47,6 @@ def verify_quote(
             excerpt = lines[start:end]
             hit_line = hit_idx + 1
         else:
-            # Multi-line exact match
             excerpt = [claim]
             hit_line = None
         return {
@@ -117,22 +116,44 @@ def check_math(spec: dict[str, Any]) -> dict[str, Any]:
             "expected_missing": expected_missing,
         }
 
-    if check_type == "combination_denom":
-        n = spec.get("n")
-        k = spec.get("k")
-        claimed_denom = spec.get("claimed_denom")
-        if not (isinstance(n, int) and isinstance(k, int) and isinstance(claimed_denom, int)):
-            return {"status": "error", "reason": "combination_denom requires int 'n', 'k', 'claimed_denom'"}
-        if n < 0 or k < 0 or k > n or claimed_denom <= 0:
-            return {"type": "combination_denom", "consistent": False, "reason": "invalid_domain_values"}
-        total_outcomes = math.comb(n, k)
-        consistent = (total_outcomes % claimed_denom) == 0
+    if check_type == "ratio_check":
+        mode = spec.get("mode", "share")
+        claimed_ratio = spec.get("claimed_ratio")
+        is_percent = bool(spec.get("is_percent", False))
+        if not isinstance(claimed_ratio, (int, float)):
+            return {"status": "error", "reason": "ratio_check requires numeric 'claimed_ratio'"}
+
+        if mode == "share":
+            num = spec.get("numerator")
+            den = spec.get("denominator")
+            if not (isinstance(num, (int, float)) and isinstance(den, (int, float))):
+                return {"status": "error", "reason": "share mode requires numeric 'numerator' and 'denominator'"}
+            if den == 0:
+                return {"type": "ratio_check", "mode": mode, "consistent": False, "reason": "zero_denominator"}
+            computed = num / den
+        elif mode == "growth":
+            prev = spec.get("previous")
+            curr = spec.get("current")
+            if not (isinstance(prev, (int, float)) and isinstance(curr, (int, float))):
+                return {"status": "error", "reason": "growth mode requires numeric 'previous' and 'current'"}
+            if prev == 0:
+                return {"type": "ratio_check", "mode": mode, "consistent": False, "reason": "zero_baseline"}
+            computed = (curr - prev) / prev
+        else:
+            return {"status": "error", "reason": f"unsupported ratio_check mode: {mode}"}
+
+        computed_scaled = computed * 100.0 if is_percent else computed
+        default_tol = 0.05 if is_percent else 1e-3
+        abs_tol = float(spec.get("abs_tol", default_tol))
+        consistent = math.isclose(computed_scaled, claimed_ratio, rel_tol=1e-4, abs_tol=abs_tol)
         return {
-            "type": "combination_denom",
+            "type": "ratio_check",
+            "mode": mode,
             "consistent": consistent,
-            "comb_n_k": total_outcomes,
-            "claimed_denom": claimed_denom,
-            "reason": None if consistent else f"comb({n},{k})={total_outcomes} is not divisible by {claimed_denom}",
+            "computed_value": round(computed_scaled, 6),
+            "claimed_ratio": claimed_ratio,
+            "is_percent": is_percent,
+            "reason": None if consistent else f"computed {computed_scaled:.4f} differs from claimed {claimed_ratio}",
         }
 
     return {"status": "error", "reason": f"unsupported math check type: {check_type}"}
