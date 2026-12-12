@@ -33,6 +33,17 @@
 
 ---
 
+## 全局自动触发门禁（`search-verify-guard` 插件）
+
+仅靠 Prompt/Rule 软约束时，Agent 在复杂任务中容易忘记调用 `search-verify`。本仓库内置了基于 Antigravity Lifecycle Hooks 的全局插件 `plugin/search-verify-guard/`，实现**无论检索是否由用户主动要求，只要调用 `search_web` 即 100% 自动触发**：
+
+* **`PostToolUse` 记账**：捕获每一次 `search_web` 调用、抓取脚本执行及文档写入记录。
+* **`PreInvocation` 即时强提醒**：在检索返回后的首次模型推理前，自动注入高优先级 `systemMessage`（单次防抖，不刷屏）。
+* **`Stop` 漏标门禁（档位 A）**：模型准备结束回复时自动校验最终回复与本轮写入文档；若调用过检索却未附带 `[P1–P3·A1–A4]` 双维度证据标签（且未声明“本次检索结果未采用”），自动打回一次要求补全（通过 `continuationActive` 杜绝死循环）。
+* **全局防记忆幻觉 Rule**：插件自带 `rules/AGENTS.md`，禁止模型跳过检索凭训练记忆直接输出论文、法规、统计数据或软件参数。
+
+---
+
 ## 一键部署到本地
 
 **环境要求**：Python 3.9+（纯标准库实现，**零第三方依赖**，无需 `pip install`）。
@@ -43,14 +54,14 @@ git clone https://github.com/phoenixlumity/search-verify.git
 cd search-verify
 
 # 2. 预演检查（可选，只预览不修改任何文件）
-python install.py --workspace /path/to/your-project --with-rule GEMINI.md --dry-run
+python install.py --workspace /path/to/your-project --with-rule GEMINI.md --global --with-guard --dry-run
 
-# 3. 一键安装 Skill + 自动把触发规则追加到工作区的 GEMINI.md（或 AGENTS.md）
-python install.py --workspace /path/to/your-project --with-rule GEMINI.md
+# 3. 一键安装 Skill + 触发规则 + 全局自动触发 Hook 插件（search-verify-guard）
+python install.py --workspace /path/to/your-project --with-rule GEMINI.md --global --with-guard
 ```
 
-* 需要同步到用户全局目录时，追加 `--global` 参数即可。
-* **安全保障**：不执行整目录删除，只复制白名单内的 Skill 文件；目标目录已存在时默认拦截提示，需显式 `--force` 才更新；规则以追加方式幂等写入，不覆盖原有配置。
+* `--global` 同步 Skill 到 `~/.gemini/config/skills/search-verify`；`--with-guard` 安装全局 Hook 插件到 `~/.gemini/config/plugins/search-verify-guard`（自动写入当前 Python 解释器路径，新开对话生效）。
+* **安全保障**：不执行整目录删除，只复制白名单内的文件；目标目录已存在时默认拦截提示，需显式 `--force` 才更新；规则以追加方式幂等写入，不覆盖原有配置。
 
 ---
 
@@ -58,18 +69,25 @@ python install.py --workspace /path/to/your-project --with-rule GEMINI.md
 
 ```text
 search-verify/
-├── install.py                        # 跨平台安全一键部署脚本
-├── SKILL.md                          # AI Agent 通用核验工作流与五条红线
+├── install.py                                    # 跨平台安全一键部署脚本（支持 --with-guard）
+├── SKILL.md                                      # AI Agent 通用核验工作流与五条红线
+├── plugin/
+│   └── search-verify-guard/                      # 全局自动触发 Hook 插件（PostToolUse/PreInvocation/Stop）
+│       ├── plugin.json
+│       ├── hooks.json
+│       ├── rules/AGENTS.md                       # 全局防记忆幻觉与检索自动核验硬规范
+│       └── scripts/search_verify_guard.py        # 生命周期门禁脚本
 ├── rules/
-│   └── trigger-rule.md               # 轻量触发规则片段（配合 GEMINI.md / AGENTS.md 使用）
+│   └── trigger-rule.md                           # 触发规则片段（配合 GEMINI.md / AGENTS.md 使用）
 ├── references/
-│   └── source-tiers-and-traps.md     # 双维度信源评分（P1-P3 × A1-A4）与常见污染陷阱
+│   └── source-tiers-and-traps.md                 # 双维度信源评分（P1-P3 × A1-A4）与常见污染陷阱
 ├── scripts/
-│   ├── fetch_and_extract.py          # 网页抓取、重定向追踪与登录墙/验证码识别
-│   ├── verify_evidence.py            # 原文片段比对（quote）与算术校验（math-check）
-│   └── sync_skill.ps1                # Windows PowerShell 辅助同步脚本
+│   ├── fetch_and_extract.py                      # 网页抓取、重定向追踪与登录墙/验证码识别
+│   ├── verify_evidence.py                        # 原文片段比对（quote）、交叉核验与算术校验
+│   ├── test_guard_hook.py                        # search-verify-guard 生命周期 Hook 回归测试
+│   └── sync_skill.ps1                            # Windows PowerShell 辅助同步脚本
 └── cases/
-    └── regression_cases.json         # 内置通用检索回归测试用例
+    └── regression_cases.json                     # 内置通用检索回归测试用例
 ```
 
 ---

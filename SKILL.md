@@ -1,11 +1,11 @@
 ---
 name: search-verify
 description: >-
-  Verify search-derived claims, technical specifications, statistics, legal/medical/financial figures,
-  news facts, and direct quotes against authoritative or primary sources before outputting them.
-  Use whenever preparing to cite search_web summaries as key evidence, or when the user asks to
-  fact-check, cross-verify, or confirm exact wording/numbers. Evaluates sources along two orthogonal
-  axes: Provenance (P1-P3) and Website Authority/Reputation (A1-A4).
+  Automatically verify ALL web-search-derived claims, papers, technical specifications, statistics,
+  legal/medical/financial figures, news facts, and direct quotes against authoritative or primary
+  sources before outputting them. MUST be triggered whenever search_web is called (whether initiated
+  by the user or proactively by the agent), or when the user asks to fact-check or cross-verify.
+  Evaluates sources along two orthogonal axes: Provenance (P1-P3) and Website Authority/Reputation (A1-A4).
 ---
 
 # Search-Verify（通用检索核验与交叉取证）

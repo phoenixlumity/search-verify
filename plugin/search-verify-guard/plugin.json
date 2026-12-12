@@ -1,0 +1,6 @@
+{
+  "name": "search-verify-guard",
+  "displayName": "Search Verify Guard",
+  "version": "1.0.0",
+  "description": "Global lifecycle hook and rule bundle that automatically enforces search-verify evidence tagging ([P1-P3·A1-A4] + authority endorsement + URL) and prevents unverified web-search or memory-only citations."
+}

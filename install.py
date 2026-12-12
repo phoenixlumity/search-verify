@@ -12,6 +12,7 @@ Security & safety guarantees:
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,12 @@ SKILL_FILES = (
     "scripts/fetch_and_extract.py",
     "scripts/verify_evidence.py",
     "scripts/sync_skill.ps1",
+)
+
+GUARD_PLUGIN_FILES = (
+    "plugin.json",
+    "rules/AGENTS.md",
+    "scripts/search_verify_guard.py",
 )
 
 RULE_MARKER = "检索核验触发规范"
@@ -92,6 +99,54 @@ def inject_trigger_rule(
     return action
 
 
+def install_guard_plugin(
+    source_root: Path,
+    dest_root: Path,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+) -> list[str]:
+    resolved = dest_root.resolve()
+    if resolved.name != "search-verify-guard" or resolved.parent == resolved:
+        raise ValueError(f"Unsafe guard plugin target path rejected: {resolved}")
+
+    actions: list[str] = []
+    if resolved.exists() and any(resolved.iterdir()) and not force:
+        raise FileExistsError(
+            f"Guard plugin already exists and is non-empty: {resolved}\n"
+            "Re-run with --force to update allowlisted plugin files."
+        )
+
+    plugin_src = source_root / "plugin" / "search-verify-guard"
+    for rel in GUARD_PLUGIN_FILES:
+        src = plugin_src / rel
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing expected guard plugin file: {src}")
+        dst = resolved / rel
+        actions.append(f"COPY plugin/{rel} -> {dst}")
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    hooks_src = plugin_src / "hooks.json"
+    hooks_dst = resolved / "hooks.json"
+    actions.append(f"RENDER plugin/hooks.json (python={sys.executable}) -> {hooks_dst}")
+    if not dry_run:
+        hooks_data = json.loads(hooks_src.read_text(encoding="utf-8"))
+        py_cmd = f'"{sys.executable}" scripts/search_verify_guard.py'
+        guard_cfg = hooks_data.get("search-verify-guard", {})
+        for group in guard_cfg.get("PostToolUse", []):
+            for h in group.get("hooks", []):
+                h["command"] = py_cmd
+        for event in ("PreInvocation", "Stop"):
+            for h in guard_cfg.get(event, []):
+                h["command"] = py_cmd
+        hooks_dst.parent.mkdir(parents=True, exist_ok=True)
+        hooks_dst.write_text(json.dumps(hooks_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    return actions
+
+
 def run_self_check(skill_dir: Path) -> None:
     verifier = skill_dir / "scripts" / "verify_evidence.py"
     cases = skill_dir / "cases" / "regression_cases.json"
@@ -133,6 +188,11 @@ def main() -> int:
         help="Safely append the trigger rule to workspace GEMINI.md or AGENTS.md if not already present.",
     )
     parser.add_argument(
+        "--with-guard",
+        action="store_true",
+        help="Install global lifecycle hook plugin (~/.gemini/config/plugins/search-verify-guard) for automatic enforcement.",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite allowlisted skill files if target directory already exists (never deletes extra files).",
@@ -168,6 +228,12 @@ def main() -> int:
             rule_path = args.workspace.resolve() / args.with_rule
             all_actions.append(
                 inject_trigger_rule(source_root, rule_path, dry_run=args.dry_run)
+            )
+
+        if args.with_guard:
+            guard_dest = Path.home() / ".gemini" / "config" / "plugins" / "search-verify-guard"
+            all_actions.extend(
+                install_guard_plugin(source_root, guard_dest, force=args.force, dry_run=args.dry_run)
             )
 
         prefix = "[DRY-RUN] " if args.dry_run else ""

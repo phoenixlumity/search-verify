@@ -21,3 +21,5 @@ jobs:
           python-version: "3.11"
       - name: Run search-verify regression tests
         run: python scripts/verify_evidence.py --run-cases cases/regression_cases.json
+      - name: Run search-verify-guard hook tests
+        run: python scripts/test_guard_hook.py
