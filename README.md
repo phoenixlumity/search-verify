@@ -86,7 +86,7 @@ python scripts/verify_evidence.py quote --source-file "extracted.txt" --claim "�
 # 双源交叉比对（验证两份独立正文是否同时支持同一断言）
 python scripts/verify_evidence.py cross-check --source-a "source_a.txt" --source-b "source_b.txt" --claim "待核验的原文"
 
-# 运行内置回归测试（7 个通用防幻觉用例）
+# 运行内置回归测试（9 个通用防幻觉与交叉核验用例）
 python scripts/verify_evidence.py --run-cases cases/regression_cases.json
 ```
 

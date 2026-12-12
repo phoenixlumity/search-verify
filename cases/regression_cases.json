@@ -107,6 +107,57 @@
       "expected_verdict": "已核实（单源）",
       "expected_failure_point": "第二独立信源未印证该性能声明，不得升级为交叉确认",
       "rationale": "验证仅单源命中时准确降级为 single_matched，防止误判为交叉确认。"
+    },
+    {
+      "id": "cross_check_echo_chamber_intercept",
+      "kind": "cross-check",
+      "source_provenance": "两家不同域名网站转载同一份企业通稿",
+      "cross_spec": {
+        "sources": [
+          {
+            "source_id": "portal_a",
+            "domain": "technews-a.com",
+            "upstream_origin": "company_x_pr_202612",
+            "value": 42.0
+          },
+          {
+            "source_id": "portal_b",
+            "domain": "finance-b.cn",
+            "upstream_origin": "company_x_pr_202612",
+            "value": 42.0
+          }
+        ]
+      },
+      "expected_independent": false,
+      "expected_conflict": false,
+      "expected_verdict": "无效交叉（同源回声）",
+      "rationale": "验证 cross-check 能拦截不同域名但同属单一上游通稿的伪交叉。"
+    },
+    {
+      "id": "cross_check_independent_conflict_detect",
+      "kind": "cross-check",
+      "source_provenance": "独立第三方机构与公司自述市场份额对比",
+      "cross_spec": {
+        "sources": [
+          {
+            "source_id": "company_pr",
+            "domain": "vendor-official.com",
+            "upstream_origin": "vendor_self_report",
+            "value": 38.5
+          },
+          {
+            "source_id": "idc_report",
+            "domain": "research-firm.org",
+            "upstream_origin": "independent_market_survey",
+            "value": 21.2
+          }
+        ],
+        "value_tol": 0.1
+      },
+      "expected_independent": true,
+      "expected_conflict": true,
+      "expected_verdict": "有冲突",
+      "rationale": "验证独立交叉检索出现数值分歧时能确定性报出冲突而不做折中。"
     }
   ]
 }

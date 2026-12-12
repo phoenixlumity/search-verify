@@ -189,6 +189,87 @@ def check_math(spec: dict[str, Any]) -> dict[str, Any]:
     return {"status": "error", "reason": f"unsupported math check type: {check_type}"}
 
 
+def cross_check(spec: dict[str, Any]) -> dict[str, Any]:
+    """Cross-check two source texts against a claim OR verify upstream independence and value consistency."""
+    if "source_a_text" in spec and "source_b_text" in spec:
+        claim = str(spec.get("claim", ""))
+        res_a = verify_quote(str(spec["source_a_text"]), claim, title=str(spec.get("title_a", "")))
+        res_b = verify_quote(str(spec["source_b_text"]), claim, title=str(spec.get("title_b", "")))
+        hit_a = res_a["match_level"] != "none"
+        hit_b = res_b["match_level"] != "none"
+        if hit_a and hit_b:
+            cross_status = "both_matched"
+            verdict = "已核实（交叉确认）"
+        elif hit_a or hit_b:
+            cross_status = "single_matched"
+            verdict = "已核实（单源）"
+        else:
+            cross_status = "none_matched"
+            verdict = "无法核实"
+        return {
+            "type": "cross_check",
+            "mode": "text_pair",
+            "cross_status": cross_status,
+            "verdict": verdict,
+            "match_a": res_a["match_level"],
+            "match_b": res_b["match_level"],
+        }
+
+    sources = spec.get("sources")
+    if not isinstance(sources, list) or len(sources) < 2:
+        return {"status": "error", "reason": "cross_check requires a 'sources' list with at least 2 entries"}
+
+    domains = {str(s.get("domain", "")).strip().lower() for s in sources if s.get("domain")}
+    upstreams = [str(s.get("upstream_origin", "")).strip().lower() for s in sources if s.get("upstream_origin")]
+    distinct_upstreams = sorted(set(upstreams))
+
+    echo_chamber = False
+    if len(upstreams) >= 2 and len(distinct_upstreams) < 2:
+        echo_chamber = True
+    elif domains and len(domains) < 2:
+        echo_chamber = True
+
+    if echo_chamber:
+        return {
+            "type": "cross_check",
+            "independent": False,
+            "echo_chamber": True,
+            "conflict": False,
+            "verdict": "无效交叉（同源回声）",
+            "distinct_upstreams": distinct_upstreams,
+            "distinct_domains": sorted(domains),
+            "reason": "Sources share the same upstream_origin or domain; not an independent cross-check.",
+        }
+
+    tol = float(spec.get("value_tol", 1e-3))
+    numeric_vals = [float(s["value"]) for s in sources if isinstance(s.get("value"), (int, float))]
+    conflict = False
+    reason = None
+
+    if len(numeric_vals) >= 2:
+        base = numeric_vals[0]
+        if any(not math.isclose(v, base, rel_tol=1e-4, abs_tol=tol) for v in numeric_vals[1:]):
+            conflict = True
+            reason = f"Numeric values diverge across independent sources: {numeric_vals}"
+    else:
+        norm_claims = {normalize_text(str(s.get("claim", ""))) for s in sources if s.get("claim")}
+        if len(norm_claims) >= 2:
+            conflict = True
+            reason = "Normalized claims diverge across independent sources; inspect contexts."
+
+    verdict = "有冲突" if conflict else "已核实（交叉确认）"
+    return {
+        "type": "cross_check",
+        "independent": True,
+        "echo_chamber": False,
+        "conflict": conflict,
+        "verdict": verdict,
+        "distinct_upstreams": distinct_upstreams,
+        "distinct_domains": sorted(domains),
+        "reason": reason,
+    }
+
+
 def run_regression_cases(cases_path: Path) -> tuple[bool, list[dict[str, Any]]]:
     """Execute assertable regression cases and return (all_passed, results)."""
     payload = json.loads(cases_path.read_text(encoding="utf-8"))
@@ -225,6 +306,38 @@ def run_regression_cases(cases_path: Path) -> tuple[bool, list[dict[str, Any]]]:
                 "expected_failure_point": case.get("expected_failure_point"),
                 "output": res,
             }
+        elif kind == "cross-check":
+            if "expected_cross_status" in case:
+                res = cross_check({
+                    "source_a_text": case["source_a_text"],
+                    "source_b_text": case["source_b_text"],
+                    "claim": case["claim"],
+                    "title_a": case.get("title_a", ""),
+                    "title_b": case.get("title_b", ""),
+                })
+                passed = res.get("cross_status") == case["expected_cross_status"]
+                detail = {
+                    "expected_cross_status": case["expected_cross_status"],
+                    "actual_cross_status": res.get("cross_status"),
+                    "expected_verdict": case.get("expected_verdict"),
+                    "actual_verdict": res.get("verdict"),
+                    "output": res,
+                }
+            else:
+                res = cross_check(case["cross_spec"])
+                passed = (
+                    res.get("independent") == case["expected_independent"]
+                    and res.get("conflict") == case["expected_conflict"]
+                )
+                detail = {
+                    "expected_independent": case["expected_independent"],
+                    "actual_independent": res.get("independent"),
+                    "expected_conflict": case["expected_conflict"],
+                    "actual_conflict": res.get("conflict"),
+                    "expected_verdict": case.get("expected_verdict"),
+                    "actual_verdict": res.get("verdict"),
+                    "output": res,
+                }
         elif kind == "cross-check":
             res = cross_check_sources(
                 source_a_text=case["source_a_text"],
@@ -268,10 +381,12 @@ def main() -> int:
     m_parser.add_argument("--input-json", help="Inline JSON string")
     m_parser.add_argument("--json-file", help="Path to JSON file")
 
-    c_parser = subparsers.add_parser("cross-check", help="Cross-verify a claim across two independent source texts")
-    c_parser.add_argument("--source-a", required=True, help="Path to first extracted plain text file")
-    c_parser.add_argument("--source-b", required=True, help="Path to second independent plain text file")
-    c_parser.add_argument("--claim", required=True, help="Target claim or quote string")
+    c_parser = subparsers.add_parser("cross-check", help="Cross-verify across two source texts or multi-source metadata JSON")
+    c_parser.add_argument("--input-json", help="Inline JSON string for multi-source independence/conflict check")
+    c_parser.add_argument("--json-file", help="Path to JSON file for multi-source check")
+    c_parser.add_argument("--source-a", help="Path to first extracted plain text file")
+    c_parser.add_argument("--source-b", help="Path to second independent plain text file")
+    c_parser.add_argument("--claim", help="Target claim or quote string (with --source-a/--source-b)")
     c_parser.add_argument("--title-a", default="Source A", help="Optional title for Source A")
     c_parser.add_argument("--title-b", default="Source B", help="Optional title for Source B")
     c_parser.add_argument("--window", type=int, default=3, help="Context lines around hit")
@@ -310,11 +425,19 @@ def main() -> int:
         return 0 if res.get("status") != "error" else 2
 
     if args.command == "cross-check":
-        src_a = Path(args.source_a).read_text(encoding="utf-8")
-        src_b = Path(args.source_b).read_text(encoding="utf-8")
-        res = cross_check_sources(src_a, src_b, args.claim, title_a=args.title_a, title_b=args.title_b, window=args.window)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
+        if args.json_file or args.input_json:
+            spec = json.loads(Path(args.json_file).read_text(encoding="utf-8")) if args.json_file else json.loads(args.input_json)
+            res = cross_check(spec)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("status") != "error" else 2
+        if args.source_a and args.source_b and args.claim:
+            src_a = Path(args.source_a).read_text(encoding="utf-8")
+            src_b = Path(args.source_b).read_text(encoding="utf-8")
+            res = cross_check_sources(src_a, src_b, args.claim, title_a=args.title_a, title_b=args.title_b, window=args.window)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps({"error": "provide --input-json/--json-file OR --source-a, --source-b, and --claim"}), file=sys.stderr)
+        return 2
 
     parser.print_help()
     return 2
