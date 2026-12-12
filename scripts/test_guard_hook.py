@@ -40,21 +40,33 @@ def main() -> int:
             "transcriptPath": str(transcript),
         }
 
+        def trigger_search(step: int) -> None:
+            assert (
+                run_hook(
+                    {
+                        **base,
+                        "hookEventName": "PostToolUse",
+                        "stepIdx": step,
+                        "toolCall": {"name": "search_web", "args": {"query": f"q{step}"}},
+                    }
+                )
+                == {}
+            )
+
+        def write_turn(user_msg: str, model_msg: str) -> None:
+            transcript.write_text(
+                json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": user_msg})
+                + "\n"
+                + json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": model_msg})
+                + "\n",
+                encoding="utf-8",
+            )
+
         # 1. PreInvocation(0) resets state
         assert run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 0}) == {}
 
         # 2. PostToolUse(search_web) records search
-        assert (
-            run_hook(
-                {
-                    **base,
-                    "hookEventName": "PostToolUse",
-                    "stepIdx": 5,
-                    "toolCall": {"name": "search_web", "args": {"query": "test query"}},
-                }
-            )
-            == {}
-        )
+        trigger_search(5)
 
         # 3. PreInvocation(1) injects systemMessage; PreInvocation(2) debounces
         r3 = run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 1})
@@ -62,103 +74,45 @@ def main() -> int:
         assert run_hook({**base, "hookEventName": "PreInvocation", "invocationNum": 2}) == {}
 
         # 4. Stop blocks untagged response after search
-        transcript.write_text(
-            json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "q"})
-            + "\n"
-            + json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Untagged answer."})
-            + "\n",
-            encoding="utf-8",
-        )
-        r4 = run_hook(
-            {
-                **base,
-                "hookEventName": "Stop",
-                "terminationReason": "NO_TOOL_CALL",
-                "continuationActive": False,
-            }
-        )
-        assert r4.get("decision") == "continue" and "reason" in r4
+        write_turn("q", "Untagged answer.")
+        r4 = run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False})
+        assert r4.get("decision") == "continue"
 
         # 5. Stop allows when continuationActive=True (prevents infinite loop)
-        assert (
-            run_hook(
-                {
-                    **base,
-                    "hookEventName": "Stop",
-                    "terminationReason": "NO_TOOL_CALL",
-                    "continuationActive": True,
-                }
-            )
-            == {}
-        )
+        assert run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": True}) == {}
 
-        # 6. Stop allows when [P1·A1] tag is present in response
-        run_hook(
-            {
-                **base,
-                "hookEventName": "PostToolUse",
-                "stepIdx": 8,
-                "toolCall": {"name": "search_web", "args": {"query": "test 2"}},
-            }
-        )
-        transcript.write_text(
-            json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "q2"})
-            + "\n"
-            + json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "[P1·A1 已核实] 官方原文"})
-            + "\n",
-            encoding="utf-8",
-        )
-        assert (
-            run_hook(
-                {
-                    **base,
-                    "hookEventName": "Stop",
-                    "terminationReason": "NO_TOOL_CALL",
-                    "continuationActive": False,
-                }
-            )
-            == {}
-        )
+        # 6. Stop blocks when [P1·A1] tag is present WITHOUT a URL
+        trigger_search(8)
+        write_turn("q2", "[P1·A1 已核实] IETF 批准的现行 HTTP 协议国际标准（STD 97 / RFC 9110）")
+        r6 = run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False})
+        assert r6.get("decision") == "continue" and "URL" in r6.get("reason", "")
 
-        # 7. Stop allows when tag is written to a markdown report file
-        run_hook(
-            {
-                **base,
-                "hookEventName": "PostToolUse",
-                "stepIdx": 10,
-                "toolCall": {"name": "search_web", "args": {"query": "test 3"}},
-            }
-        )
+        # 7. Stop blocks banned empty praise ("具高学术认可度")
+        trigger_search(9)
+        write_turn("q3", "[P3·A1 仅摘要] 具高学术认可度期刊 https://example.com/paper")
+        r7 = run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False})
+        assert r7.get("decision") == "continue" and "具高学术认可度" in r7.get("reason", "")
+
+        # 8. Stop blocks internal workflow chatter on evidence-tag line ("后续L1事实卡")
+        trigger_search(10)
+        write_turn("q4", "[P3·A1 仅摘要] Nature 旗下期刊（后续 L1 事实卡将交叉核对） https://example.com/nmi")
+        r8 = run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False})
+        assert r8.get("decision") == "continue" and "流水账" in r8.get("reason", "")
+
+        # 9. Stop allows compliant output with tag + concise tiering + URL
+        trigger_search(11)
+        write_turn("q5", "[P1·A1 已核实] IETF 批准的现行 HTTP 协议国际标准（STD 97 / RFC 9110） https://www.rfc-editor.org/rfc/rfc9110.html")
+        assert run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False}) == {}
+
+        # 10. Stop allows when compliant tag + URL is written to a markdown report file
+        trigger_search(12)
         report = tmp_p / "report.md"
-        report.write_text("# Report\n[P3·A1 仅摘要] 权威期刊摘要", encoding="utf-8")
-        run_hook(
-            {
-                **base,
-                "hookEventName": "PostToolUse",
-                "stepIdx": 11,
-                "toolCall": {"name": "write_file", "args": {"Path": str(report)}},
-            }
-        )
-        transcript.write_text(
-            json.dumps({"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "q3"})
-            + "\n"
-            + json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "已写入报告。"})
-            + "\n",
-            encoding="utf-8",
-        )
-        assert (
-            run_hook(
-                {
-                    **base,
-                    "hookEventName": "Stop",
-                    "terminationReason": "NO_TOOL_CALL",
-                    "continuationActive": False,
-                }
-            )
-            == {}
-        )
+        report.write_text("# Report\n[P1·A2 已核实] 康奈尔大学运营的全球主流预印本库 arXiv 原文（平台正规可溯源，但未经同行评审） https://arxiv.org/abs/2103.12593", encoding="utf-8")
+        run_hook({**base, "hookEventName": "PostToolUse", "stepIdx": 13, "toolCall": {"name": "write_file", "args": {"Path": str(report)}}})
+        write_turn("q6", "已写入报告。")
+        assert run_hook({**base, "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "continuationActive": False}) == {}
 
-    print("search-verify-guard hook tests passed (7/7).")
+    print("search-verify-guard hook tests passed (10/10).")
     return 0
 
 
