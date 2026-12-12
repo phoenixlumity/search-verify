@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Deterministic verification helpers for search-verify:
+1. Tiered quote matching (exact vs NFKC/whitespace-normalized) with context-window budget.
+2. Structured arithmetic consistency checks (sum_check, combination_denom) without dynamic eval.
+3. Assertable regression test runner (--run-cases).
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import math
+import re
+import sys
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+
+def normalize_text(text: str) -> str:
+    """Apply NFKC normalization, HTML entity decoding, and whitespace collapsing.
+
+    Intentionally does NOT rewrite distinct math notations (e.g. C(7,2) vs \\binom{7}{2}).
+    """
+    unescaped = html.unescape(text)
+    nfkc = unicodedata.normalize("NFKC", unescaped)
+    return re.sub(r"\s+", " ", nfkc).strip()
+
+
+def verify_quote(
+    source_text: str,
+    claim: str,
+    title: str = "",
+    window: int = 3,
+    preview_limit: int = 15,
+) -> dict[str, Any]:
+    """Check whether `claim` appears in `source_text` at exact or normalized level."""
+    lines = source_text.splitlines()
+
+    # 1. Exact substring match (per-line or full-text)
+    if claim and claim in source_text:
+        hit_idx = next((i for i, ln in enumerate(lines) if claim in ln), None)
+        if hit_idx is not None:
+            start = max(0, hit_idx - window)
+            end = min(len(lines), hit_idx + window + 1)
+            excerpt = lines[start:end]
+            hit_line = hit_idx + 1
+        else:
+            # Multi-line exact match
+            excerpt = [claim]
+            hit_line = None
+        return {
+            "match_level": "exact",
+            "title": title,
+            "hit_line": hit_line,
+            "matched_raw_excerpt": excerpt,
+            "note": "Exact substring matched; confirm semantic support in context.",
+        }
+
+    # 2. Normalized match (NFKC + whitespace collapse + HTML entity decode)
+    norm_claim = normalize_text(claim)
+    if norm_claim:
+        for i, ln in enumerate(lines):
+            if norm_claim in normalize_text(ln):
+                start = max(0, i - window)
+                end = min(len(lines), i + window + 1)
+                return {
+                    "match_level": "normalized",
+                    "title": title,
+                    "hit_line": i + 1,
+                    "matched_raw_excerpt": lines[start:end],
+                    "note": "Normalized match (NFKC/whitespace); inspect raw excerpt to verify notation.",
+                }
+        if norm_claim in normalize_text(source_text):
+            return {
+                "match_level": "normalized",
+                "title": title,
+                "hit_line": None,
+                "matched_raw_excerpt": lines[:preview_limit],
+                "note": "Normalized match across line boundaries; inspect preview lines.",
+            }
+
+    # 3. No match: return bounded identity preview only
+    return {
+        "match_level": "none",
+        "title": title,
+        "hit_line": None,
+        "matched_raw_excerpt": [],
+        "preview_lines": lines[:preview_limit],
+        "note": "Claim not found in source text; verify page identity via title and preview_lines.",
+    }
+
+
+def check_math(spec: dict[str, Any]) -> dict[str, Any]:
+    """Run deterministic arithmetic consistency checks on structured JSON inputs."""
+    check_type = spec.get("type")
+
+    if check_type == "sum_check":
+        parts = spec.get("parts")
+        total = spec.get("total")
+        if not isinstance(parts, list) or not isinstance(total, (int, float)):
+            return {"status": "error", "reason": "sum_check requires list 'parts' and numeric 'total'"}
+        computed_sum = sum(parts)
+        diff = total - computed_sum
+        expected_missing = spec.get("expected_missing")
+        if expected_missing is not None:
+            consistent = math.isclose(diff, expected_missing, rel_tol=1e-9, abs_tol=1e-9)
+        else:
+            consistent = math.isclose(diff, 0, rel_tol=1e-9, abs_tol=1e-9)
+        return {
+            "type": "sum_check",
+            "consistent": consistent,
+            "computed_sum": computed_sum,
+            "total": total,
+            "difference": diff,
+            "expected_missing": expected_missing,
+        }
+
+    if check_type == "combination_denom":
+        n = spec.get("n")
+        k = spec.get("k")
+        claimed_denom = spec.get("claimed_denom")
+        if not (isinstance(n, int) and isinstance(k, int) and isinstance(claimed_denom, int)):
+            return {"status": "error", "reason": "combination_denom requires int 'n', 'k', 'claimed_denom'"}
+        if n < 0 or k < 0 or k > n or claimed_denom <= 0:
+            return {"type": "combination_denom", "consistent": False, "reason": "invalid_domain_values"}
+        total_outcomes = math.comb(n, k)
+        consistent = (total_outcomes % claimed_denom) == 0
+        return {
+            "type": "combination_denom",
+            "consistent": consistent,
+            "comb_n_k": total_outcomes,
+            "claimed_denom": claimed_denom,
+            "reason": None if consistent else f"comb({n},{k})={total_outcomes} is not divisible by {claimed_denom}",
+        }
+
+    return {"status": "error", "reason": f"unsupported math check type: {check_type}"}
+
+
+def run_regression_cases(cases_path: Path) -> tuple[bool, list[dict[str, Any]]]:
+    """Execute assertable regression cases and return (all_passed, results)."""
+    payload = json.loads(cases_path.read_text(encoding="utf-8"))
+    cases = payload.get("cases", [])
+    results: list[dict[str, Any]] = []
+    all_passed = True
+
+    for case in cases:
+        cid = case["id"]
+        kind = case["kind"]
+        passed = False
+        detail: dict[str, Any] = {}
+
+        if kind == "quote":
+            res = verify_quote(
+                source_text=case["source_text"],
+                claim=case["claim"],
+                title=case.get("title", ""),
+            )
+            passed = res["match_level"] == case["expected_match"]
+            detail = {
+                "expected_match": case["expected_match"],
+                "actual_match": res["match_level"],
+                "expected_verdict": case.get("expected_verdict"),
+                "expected_failure_point": case.get("expected_failure_point"),
+            }
+        elif kind == "math-check":
+            res = check_math(case["math_spec"])
+            passed = res.get("consistent") == case["expected_consistent"]
+            detail = {
+                "expected_consistent": case["expected_consistent"],
+                "actual_consistent": res.get("consistent"),
+                "expected_verdict": case.get("expected_verdict"),
+                "expected_failure_point": case.get("expected_failure_point"),
+                "output": res,
+            }
+        else:
+            detail = {"error": f"unknown case kind: {kind}"}
+
+        if not passed:
+            all_passed = False
+        results.append({"id": cid, "passed": passed, **detail})
+
+    return all_passed, results
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    parser = argparse.ArgumentParser(description="Deterministic verification tools for search-verify.")
+    subparsers = parser.add_subparsers(dest="command")
+
+    q_parser = subparsers.add_parser("quote", help="Verify exact or normalized quote in text")
+    q_parser.add_argument("--source-file", help="Path to extracted plain text file")
+    q_parser.add_argument("--source-text", help="Inline source text")
+    q_parser.add_argument("--claim", required=True, help="Target claim or quote string")
+    q_parser.add_argument("--title", default="", help="Optional page title for identity display")
+    q_parser.add_argument("--window", type=int, default=3, help="Context lines around hit")
+
+    m_parser = subparsers.add_parser("math-check", help="Run structured arithmetic consistency check")
+    m_parser.add_argument("--input-json", help="Inline JSON string")
+    m_parser.add_argument("--json-file", help="Path to JSON file")
+
+    parser.add_argument("--run-cases", help="Path to regression_cases.json to run assertable tests")
+
+    args = parser.parse_args()
+
+    if args.run_cases:
+        ok, results = run_regression_cases(Path(args.run_cases))
+        print(json.dumps({"all_passed": ok, "total": len(results), "results": results}, ensure_ascii=False, indent=2))
+        return 0 if ok else 1
+
+    if args.command == "quote":
+        if args.source_file:
+            src = Path(args.source_file).read_text(encoding="utf-8")
+        elif args.source_text is not None:
+            src = args.source_text
+        else:
+            print(json.dumps({"error": "provide --source-file or --source-text"}), file=sys.stderr)
+            return 2
+        res = verify_quote(src, args.claim, title=args.title, window=args.window)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "math-check":
+        if args.json_file:
+            spec = json.loads(Path(args.json_file).read_text(encoding="utf-8"))
+        elif args.input_json:
+            spec = json.loads(args.input_json)
+        else:
+            print(json.dumps({"error": "provide --input-json or --json-file"}), file=sys.stderr)
+            return 2
+        res = check_math(spec)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("status") != "error" else 2
+
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

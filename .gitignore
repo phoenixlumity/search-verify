@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.env.*
+*.log
+*.tmp
+extracted.txt
+math_payload.json
+.DS_Store
+Thumbs.db

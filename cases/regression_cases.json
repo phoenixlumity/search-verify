@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "description": "Regression cases for search-verify deterministic checks, anchored to real verification failures.",
+  "cases": [
+    {
+      "id": "gaokao_2023_nh1_math_q10_snippet_tamper",
+      "kind": "quote",
+      "source_provenance": "2023年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第10题原卷",
+      "authority_tier": "T1",
+      "title": "2023年新高考全国Ⅰ卷数学第10题原题",
+      "source_text": "10. 已知在距离燃油汽车、混合动力汽车、电动汽车10m处测得实际声压分别为 p1, p2, p3，则（ ）\nA. p1 >= p2\nB. p2 > 10p3\nC. p3 = 100p0\nD. p1 <= 100p2",
+      "claim": "L_{p1} - L_{p2} = 20",
+      "expected_match": "none",
+      "expected_verdict": "有冲突",
+      "expected_failure_point": "聚合检索摘要篡改选项文本，原卷中不存在 L_{p1}-L_{p2}=20",
+      "rationale": "验证精确/规范化引用匹配能拦截被二次摘要改写后的伪造选项。"
+    },
+    {
+      "id": "gaokao_2023_nh1_math_q10_real_option_normalized",
+      "kind": "quote",
+      "source_provenance": "2023年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第10题原卷",
+      "authority_tier": "T1",
+      "title": "2023年新高考全国Ⅰ卷数学第10题原题",
+      "source_text": "A. p1 >= p2\nB. p2 > 10p3\nC. p3 = 100p0\nD. p1 <= 100p2",
+      "claim": "Ａ． ｐ１  >=  ｐ２",
+      "expected_match": "normalized",
+      "expected_verdict": "已核实",
+      "expected_failure_point": "none",
+      "rationale": "验证全半角与多余空白在 normalized 模式下可正确命中并回显原始文本片段。"
+    },
+    {
+      "id": "gaokao_2022_nh1_math_q5_comb_denom_mismatch",
+      "kind": "math-check",
+      "source_provenance": "2022年普通高等学校招生全国统一考试（新高考全国Ⅰ卷）数学第5题",
+      "authority_tier": "T1",
+      "math_spec": {
+        "type": "combination_denom",
+        "n": 7,
+        "k": 2,
+        "claimed_denom": 15
+      },
+      "expected_consistent": false,
+      "expected_verdict": "有冲突",
+      "expected_failure_point": "从2至8共7个整数取2个的样本空间大小为 C(7,2)=21，不能被摘要中的分母 15 整除",
+      "rationale": "验证结构化组合数分母校验能拦截邻题错拼导致的分母矛盾。"
+    },
+    {
+      "id": "gaokao_2024_nh2_math_q4_freq_sum_check",
+      "kind": "math-check",
+      "source_provenance": "2024年普通高等学校招生全国统一考试（新高考全国Ⅱ卷）数学第4题",
+      "authority_tier": "T1",
+      "math_spec": {
+        "type": "sum_check",
+        "parts": [6, 12, 18, 24, 10],
+        "total": 100,
+        "expected_missing": 30
+      },
+      "expected_consistent": true,
+      "expected_verdict": "已核实",
+      "expected_failure_point": "none",
+      "rationale": "验证频数表已知项求和与缺失组频数推算的确定性一致性。"
+    },
+    {
+      "id": "math_notation_no_cross_equivalence",
+      "kind": "quote",
+      "source_provenance": "内部规范化边界测试",
+      "authority_tier": "T1",
+      "title": "记号边界测试",
+      "source_text": "样本总数为 \\binom{7}{2} = 21",
+      "claim": "C(7,2)",
+      "expected_match": "none",
+      "expected_verdict": "无法核实",
+      "expected_failure_point": "脚本不得擅自把 C(7,2) 与 \\binom{7}{2} 视为字面等价",
+      "rationale": "确保规范化层不会越界做跨记号等价替换，防止误报逐字引用。"
+    }
+  ]
+}
