@@ -15,6 +15,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,8 @@ BLOCK_MARKERS = (
     "access denied",
     "please log in",
     "sign in to continue",
+    "cookies must be enabled",
+    "enable cookies",
     "请先登录",
     "人机验证",
     "访问受限",
@@ -116,11 +119,11 @@ def _detect_block_reason(lines: list[str], final_url: str) -> str | None:
     return None
 
 
-def _fetch_via_curl(url: str, timeout: int) -> tuple[bytes, int | None, str, str, str | None]:
-    """Fallback to Windows curl.exe (uses system SChannel cert store, preserves TLS verification)."""
+def _fetch_via_curl(url: str, timeout: int, curl_bin: str = "curl") -> tuple[bytes, int | None, str, str, str | None]:
+    """Fallback to system curl (uses OS TLS cert store, preserves TLS verification)."""
     sentinel = "__CURL_META__"
     cmd = [
-        "curl.exe",
+        curl_bin,
         "-sSL",
         "--max-time",
         str(timeout),
@@ -186,14 +189,121 @@ def _decode_bytes(raw: bytes, content_type: str) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def _fetch_raw(url: str, timeout: int) -> tuple[bytes, int | None, str, str, str | None]:
+    """Fetch raw bytes via urllib with system curl fallback."""
+    body, status, final_url, ctype, err = _fetch_via_urllib(url, timeout)
+    curl_bin = shutil.which("curl.exe") or shutil.which("curl")
+    if err and err.startswith("urllib_error:") and curl_bin:
+        body, status, final_url, ctype, err = _fetch_via_curl(url, timeout, curl_bin)
+    return body, status, final_url, ctype, err
+
+
+def _extract_xml_text(elem: ET.Element | None) -> str:
+    if elem is None:
+        return ""
+    return re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
+
+
+def _try_ncbi_official_api(url: str, timeout: int) -> tuple[str, list[str], str, int | None, str] | None:
+    """Use official free NCBI E-utilities / Europe PMC APIs when PubMed/PMC web pages hit cookie/CAPTCHA gates."""
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.netloc.lower()
+    path = parsed.path.strip("/")
+
+    pmid_match = re.search(r"(?:^|/)(\d{5,10})(?:/|$)", path) if "pubmed.ncbi.nlm.nih.gov" in host else None
+    pmc_match = re.search(r"(?:^|/)(PMC\d{4,10})(?:/|$)", path, re.IGNORECASE) if "pmc.ncbi.nlm.nih.gov" in host else None
+
+    if pmid_match:
+        pmid = pmid_match.group(1)
+        api_url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id={pmid}&retmode=xml"
+        body, status, eff_url, ctype, err = _fetch_raw(api_url, timeout)
+        if err or not body:
+            return None
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError:
+            return None
+        title = _extract_xml_text(root.find(".//ArticleTitle"))
+        journal = _extract_xml_text(root.find(".//Journal/Title"))
+        year = _extract_xml_text(root.find(".//JournalIssue/PubDate/Year")) or _extract_xml_text(root.find(".//JournalIssue/PubDate/MedlineDate"))
+        doi_el = root.find(".//ArticleId[@IdType='doi']")
+        doi = _extract_xml_text(doi_el)
+        lines: list[str] = []
+        if title:
+            lines.append(title)
+        meta = " | ".join(x for x in [journal, year, f"PMID: {pmid}", f"doi: {doi}" if doi else ""] if x)
+        if meta:
+            lines.append(meta)
+        abs_parts = [_extract_xml_text(el) for el in root.findall(".//Abstract/AbstractText")]
+        lines.extend(p for p in abs_parts if p)
+        if lines:
+            return title, lines, eff_url, status, ctype or "application/xml"
+        return None
+
+    if pmc_match:
+        pmcid = pmc_match.group(1).upper()
+        for api_url in (
+            f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={pmcid}&retmode=xml",
+            f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML",
+        ):
+            body, status, eff_url, ctype, err = _fetch_raw(api_url, timeout)
+            if err or not body:
+                continue
+            try:
+                root = ET.fromstring(body)
+            except ET.ParseError:
+                continue
+            title = _extract_xml_text(root.find(".//article-meta//article-title"))
+            journal = _extract_xml_text(root.find(".//journal-meta//journal-title"))
+            doi_el = root.find(".//article-meta/article-id[@pub-id-type='doi']")
+            doi = _extract_xml_text(doi_el)
+            lines = []
+            if title:
+                lines.append(title)
+            meta = " | ".join(x for x in [journal, pmcid, f"doi: {doi}" if doi else ""] if x)
+            if meta:
+                lines.append(meta)
+            for el in root.findall(".//abstract//p") + root.findall(".//body//p"):
+                txt = _extract_xml_text(el)
+                if txt:
+                    lines.append(txt)
+            if len("\n".join(lines)) >= 80:
+                return title, lines, eff_url, status, ctype or "application/xml"
+        return None
+
+    return None
+
+
 def fetch_page(url: str, timeout: int = 15, out_file: Path | None = None) -> dict[str, Any]:
     """Fetch a web page, extract text, and return structured audit metadata."""
-    body, status, final_url, ctype, err = _fetch_via_urllib(url, timeout)
-    if err and err.startswith("urllib_error:") and shutil.which("curl.exe"):
-        body, status, final_url, ctype, err = _fetch_via_curl(url, timeout)
+    body, status, final_url, ctype, err = _fetch_raw(url, timeout)
 
     fetched_at = dt.datetime.now(dt.timezone.utc).isoformat()
     if err:
+        api_res = _try_ncbi_official_api(final_url, timeout) or _try_ncbi_official_api(url, timeout)
+        if api_res:
+            title, lines, final_url, status, ctype = api_res
+            text = "\n".join(lines)
+            sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if out_file:
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                out_file.write_text(text, encoding="utf-8")
+            return {
+                "ok": True,
+                "reachability": "ok",
+                "resolved_via": "official_ncbi_api",
+                "requested_url": url,
+                "final_url": final_url,
+                "http_status": status,
+                "content_type": ctype,
+                "title": title,
+                "line_count": len(lines),
+                "char_count": len(text),
+                "sha256": sha256,
+                "preview_lines": lines[:15],
+                "out_file": str(out_file) if out_file else None,
+                "fetched_at": fetched_at,
+            }
         return {
             "ok": False,
             "reachability": "blocked" if "403" in err or "401" in err else "failed",
@@ -230,6 +340,30 @@ def fetch_page(url: str, timeout: int = 15, out_file: Path | None = None) -> dic
 
     block_reason = _detect_block_reason(lines, final_url)
     if block_reason:
+        api_res = _try_ncbi_official_api(final_url, timeout) or _try_ncbi_official_api(url, timeout)
+        if api_res:
+            title, lines, final_url, status, ctype = api_res
+            text = "\n".join(lines)
+            sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if out_file:
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                out_file.write_text(text, encoding="utf-8")
+            return {
+                "ok": True,
+                "reachability": "ok",
+                "resolved_via": "official_ncbi_api",
+                "requested_url": url,
+                "final_url": final_url,
+                "http_status": status,
+                "content_type": ctype,
+                "title": title,
+                "line_count": len(lines),
+                "char_count": len(text),
+                "sha256": sha256,
+                "preview_lines": lines[:15],
+                "out_file": str(out_file) if out_file else None,
+                "fetched_at": fetched_at,
+            }
         return {
             "ok": False,
             "reachability": "blocked",
