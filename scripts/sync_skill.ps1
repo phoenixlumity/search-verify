@@ -1,10 +1,11 @@
 param(
+    [string]$WorkspaceRoot = (Get-Location).Path,
     [switch]$Global
 )
 
 $ErrorActionPreference = "Stop"
 $SourceDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
-$WorkspaceTarget = [System.IO.Path]::GetFullPath("d:\AI-Workspace\.agents\skills\search-verify")
+$WorkspaceTarget = [System.IO.Path]::GetFullPath((Join-Path $WorkspaceRoot ".agents\skills\search-verify"))
 $GlobalTarget = [System.IO.Path]::GetFullPath((Join-Path $env:USERPROFILE ".gemini\config\skills\search-verify"))
 
 function Copy-SkillPackage {
